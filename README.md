@@ -20,8 +20,8 @@ flowchart LR
 准备 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和一个支持工具调用的 OpenAI 兼容接口。首次运行时，uv 会自动安装唯一的依赖 [BashKit](https://github.com/everruns/bashkit)。
 
 ```bash
-git clone https://github.com/EmberRavager/mini-hraness.git
-cd mini-hraness
+git clone https://github.com/EmberRavager/mini-harness.git
+cd mini-harness
 
 # 在 Bash 中粘贴密钥并按回车，输入时不会显示字符。已配置密钥可跳过。
 read -rs OPENAI_API_KEY
