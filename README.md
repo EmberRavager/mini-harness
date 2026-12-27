@@ -1,35 +1,69 @@
 # Mini Harness
 
-**用 [70 行 Python](./harness.py) 看懂一个 Agent 如何决定下一步。** 只有一个工具 `bash`，读写文件、修改代码和运行脚本都通过它完成。
+**用 70 行 Python 看懂 Agent 如何发现并改正自己的错误。**
 
-问「为什么 `range(1, 100)` 不包含 100？」，模型可以直接解释。换成「运行这段代码，算错就改」，它就能看到第一次运行的结果 `4950`，修改脚本，再运行一次验证 `5050`。
+模型决定下一步做什么。Mini Harness 只提供一个 Bash 工具，负责执行命令，把输出交还给模型，直到模型交出答案或达到运行上限。
 
-```mermaid
-flowchart LR
-    A([用户任务]) --> B[模型决定下一步]
-    B -->|无需工具| C([返回答案])
-    B -->|请求工具| D[执行 Bash 命令]
-    D --> E[记录输出或错误]
-    E -->|带上结果再问模型| B
+[读完整源码](./harness.py) · [直接看循环](./harness.py#L33-L55) · [在本地运行](#在本地运行) · [运行边界](#运行边界)
+
+## 程序跑通了，答案却错了
+
+请 Agent 算出 1 到 100 的和，先让它原样运行这行代码。
+
+```python
+print(sum(range(1, 100)))
 ```
 
-模型选择行动，**Harness** 负责提供工具、执行命令、维护上下文和控制循环何时停止。
+终端输出 `4950`，退出码是 `0`。即使算对了，退出码也会是 `0`。**Agent 还需要看到什么，才能发现漏掉了 100？**
 
-## 跑一次
+<details>
+<summary>展开一次实际运行的三轮记录</summary>
 
-准备 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和一个支持工具调用的 OpenAI 兼容接口。首次运行时，uv 会自动安装唯一的依赖 [BashKit](https://github.com/everruns/bashkit)。
+仓库记录的这次运行使用 Qwen3.5 4B。下表省略了命令细节，其他模型的步骤可能不同。
+
+| 轮次 | 模型做的事 | 下一轮能看到的结果 |
+| --- | --- | --- |
+| 1 | 写出 `sum.py` 并运行 | 退出码 `0`，输出 `4950` |
+| 2 | 把上界改为 `101`，重跑并读回 `answer.txt` | 退出码仍为 `0`，文件里是 `5050` |
+| 3 | 返回最终回答 | 循环结束，导出 `sum.py` 和 `answer.txt` |
+
+关键在于第 1 轮结束时，原始目标和真实输出同时留在上下文里。模型可以拿两者做比较。代码里没有写死 `5050`，也没有专门检查求和的规则。
+
+</details>
+
+## 在本地运行
+
+需要 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和一个支持工具调用的 OpenAI 兼容接口。uv 会为这次运行安装 [BashKit](https://github.com/everruns/bashkit)，无需手动建虚拟环境。
 
 ```bash
 git clone https://github.com/EmberRavager/mini-harness.git
 cd mini-harness
+```
 
-# 在 Bash 中粘贴密钥并按回车，输入时不会显示字符。已配置密钥可跳过。
-read -rs OPENAI_API_KEY
+在 Bash 中配置接口密钥，已有环境变量可以跳过。输入时终端不回显。
+
+```bash
+read -rs -p "API key: " OPENAI_API_KEY
 echo
 export OPENAI_API_KEY
 ```
 
-在终端里试试这个故意写错的例子。
+<details>
+<summary>使用本地模型或其他兼容服务</summary>
+
+在同一终端中设置下面的变量。`OPENAI_BASE_URL` 填接口根地址，程序会追加 `/chat/completions`。
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `OPENAI_MODEL` | `gpt-4.1-mini` | 服务端可用且支持工具调用的模型 ID |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 兼容服务的接口根地址 |
+| `OPENAI_API_KEY` | 无 | 默认服务需要密钥。免鉴权的本地服务可以省略 |
+
+切换服务前确认密钥属于目标服务。使用免鉴权服务时，可先执行 `unset OPENAI_API_KEY`。
+
+</details>
+
+复制这条命令，留意终端里以 `$` 开头的工具调用。
 
 ```bash
 uv run --with bashkit==0.25.0 harness.py \
@@ -38,47 +72,38 @@ uv run --with bashkit==0.25.0 harness.py \
 如果算错了，修正脚本并重跑，把程序输出重定向到 answer.txt，读回验证。'
 ```
 
-<details>
-<summary>切换模型或接入其他兼容服务</summary>
+**怎么验收**　打开终端最后打印的 `mini-*` 目录。检查 `sum.py` 是否把 100 算进求和范围，再看 `answer.txt` 里是否为 `5050`。只有最终回答、没有文件时，检查模型实际发出的命令。
 
-在运行命令前，按需设置以下环境变量。
+## 顺着一次调用读源码
 
-| 环境变量 | 默认值 | 用途 |
-| --- | --- | --- |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 接口根地址，程序会追加 `/chat/completions` |
-| `OPENAI_MODEL` | `gpt-4.1-mini` | 服务端提供的模型名 |
-| `OPENAI_API_KEY` | 无 | 默认接口必填，免鉴权的本地服务可省略 |
+```mermaid
+flowchart TD
+    A[任务和历史消息] --> B{模型请求工具吗}
+    B -->|是| C[BashKit 执行命令]
+    C --> D[按调用 ID 写回结果]
+    D --> A
+    B -->|否| E[导出文件并返回回答]
+```
 
-</details>
+从 [`run()`](./harness.py#L33-L55) 开始。每轮只向模型发一次请求。一条回复可以包含多个工具调用，Harness 逐个执行，用 `tool_call_id` 把结果配回对应的请求。
 
-## 模型看到了什么
+| 想弄清什么 | 读哪里 |
+| --- | --- |
+| 模型怎么知道能用哪个工具？ | [系统提示与 Bash 参数](./harness.py#L10-L15) |
+| 模型回复被截断时，为什么不能接着执行？ | [请求与结束原因检查](./harness.py#L18-L30) |
+| 一条失败的命令如何影响下一轮？ | [执行与结果回填](./harness.py#L40-L54) |
+| 虚拟目录里的文件如何到达本机？ | [文件导出](./harness.py#L58-L66) |
 
-终端中以 `$` 开头的行是模型请求执行的命令。用 Qwen3.5 4B 实测时，这个任务花了三轮。不同模型选择的命令和轮数可能不同。
-
-| 轮次 | 模型的选择 | Harness 返回的结果 |
-| --- | --- | --- |
-| 1 | 写入 `sum.py`，运行 `python sum.py` | 退出码为 0，输出为 `4950` |
-| 2 | 把上界改为 `101`，重跑并读回 `answer.txt` | 退出码为 0，输出为 `5050` |
-| 3 | 给出最终回答 | 把两个文件导出到当前目录的 `mini-*` 文件夹 |
-
-**两次执行的退出码都是 0。** 第一次脚本运行成功，却漏加了 100。模型能发现这个差别，是因为下一轮同时看到了原始目标和实际输出。是否需要修正，由模型根据反馈判断。
-
-## 从哪一行开始读
-
-先看 [`run()`](./harness.py#L33-L55)。每轮只请求模型一次。一条回复可以包含多次工具调用，程序按顺序执行，用 `tool_call_id` 把每个结果和原请求配对，再把整段对话交给模型。
-
-- [`SYSTEM` 和 `BASH`](./harness.py#L10-L15) 告诉模型何时动手、如何验证，以及工具接受什么参数。
-- [`chat()`](./harness.py#L18-L30) 用 Python 标准库发送 HTTP 请求。模型回复被截断时停止执行。
-- [`save()`](./harness.py#L58-L66) 在模型给出最终回答时，导出虚拟工作区里的文件。
+再试一次，把任务换成「解释为什么 `range(1, 100)` 不包含 100」。比较两次输出中出现的命令，看看模型何时选择直接回答。
 
 ## 运行边界
 
-- **一次启动处理一个任务。** 每次从空的虚拟目录 `/work` 开始，宿主项目文件不会自动载入，下次启动也不会继承对话。
-- **命令在 BashKit 中运行。** 虚拟终端默认断网，支持部分 Python 功能。模型请求仍会发送到配置的服务，请勿在问题或工具输出中放入密钥。
-- **每个任务最多请求模型 10 次。** 单次命令限时 10 秒，每条工具反馈最多保留 8,000 个字符。达到轮次上限仍需继续，或模型请求中途失败时，文件不会导出。
+- 每次启动都从空的 `/work` 开始。宿主项目文件不会自动载入，下一次运行也不会继承历史。
+- 命令在 BashKit 的虚拟环境中执行，默认断网，支持部分 Python 功能。**任务和工具反馈会发给你配置的模型服务**，请勿放入密钥或私人数据。
+- 最多请求模型 10 轮，每条命令限时 10 秒，每次工具反馈保留前 8,000 个字符。达到轮次上限仍需调用工具，或模型请求异常中断时，不会导出文件。
 
 ## 延伸阅读
 
-[Pi 的 Agent Loop](https://github.com/earendil-works/pi/blob/main/packages/agent/src/agent-loop.ts) · [mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent) · [Claude Code 的工作原理](https://code.claude.com/docs/en/how-claude-code-works) · [OpenAI 拆解 Codex 的执行循环](https://openai.com/index/unrolling-the-codex-agent-loop/)
+[Pi 的执行循环](https://github.com/earendil-works/pi/blob/main/packages/agent/src/agent-loop.ts) · [mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent) · [Claude Code 的工作原理](https://code.claude.com/docs/en/how-claude-code-works) · [OpenAI 拆解 Codex 的执行循环](https://openai.com/index/unrolling-the-codex-agent-loop/)
 
 作者 [sleep](https://github.com/EmberRavager)
